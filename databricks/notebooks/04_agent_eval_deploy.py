@@ -61,7 +61,7 @@ displayHTML(f"<div style='font-family:sans-serif'>{result.answer.replace(chr(10)
 from copilot.evaluation import load_cases, run_eval  # noqa: E402
 
 username = spark.sql("SELECT current_user()").collect()[0][0]
-mlflow.set_experiment(f"/Users/{username}/supply-chain-copilot")
+mlflow.set_experiment(f"/Users/{username}/supply-chain-copilot-experiment")
 with mlflow.start_run(run_name=f"eval-{cfg['llm_endpoint']}"):
     summary = run_eval(agent, load_cases("../../evals/eval_set.jsonl"))
     mlflow.log_params({"llm_endpoint": cfg["llm_endpoint"], "retriever": agent.ctx.retriever.kind})

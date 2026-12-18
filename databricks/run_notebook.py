@@ -30,9 +30,10 @@ def main() -> int:
     w = WorkspaceClient()
     repo_path = f"/Workspace/Users/{w.current_user.me().user_name}/{REPO_NAME}"
     if args.pull:
-        repo = next(r for r in w.repos.list() if r.path and r.path.rstrip("/").endswith(REPO_NAME))
-        repo = w.repos.update(repo.id, branch="main")
-        print(f"Git folder at {repo.head_commit_id[:7]}")
+        # Git folders under /Users are not always returned by repos.list(); their object id is the repo id.
+        repo_id = w.workspace.get_status(repo_path).object_id
+        w.repos.update(repo_id, branch="main")
+        print(f"Git folder at {(w.repos.get(repo_id).head_commit_id or '')[:7]}")
 
     params = dict(p.split("=", 1) for p in args.param)
     notebook_path = f"{repo_path}/databricks/notebooks/{args.notebook}"
