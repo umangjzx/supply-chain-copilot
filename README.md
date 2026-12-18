@@ -118,12 +118,11 @@ image, and the agent uses **Llama 3.3 70B on Databricks Foundation Model APIs**.
   scales to zero when idle, so it costs nothing between visits (the first request after a quiet
   spell takes a few seconds longer).
 
-Delivery: CI builds and smoke-tests the image on every push; after CI passes on `main`,
-`.github/workflows/publish-image.yml` publishes it to `ghcr.io/umangjzx/supply-chain-copilot`. To roll out a
-new image (Azure CLI, `az login` first):
-```powershell
-az containerapp update -n supply-chain-copilot -g rg-supply-chain-copilot --image ghcr.io/umangjzx/supply-chain-copilot:<commit sha>
-```
+Delivery is continuous: CI builds and smoke-tests the image on every push. After CI passes on `main`,
+`.github/workflows/deploy.yml` publishes the image to `ghcr.io/umangjzx/supply-chain-copilot`, rolls it out
+to the Container App and waits until `/api/status` on the live site reports the new commit. GitHub signs in
+to Azure with OpenID Connect: the deploy identity has no password or key, trusts only this repo's `main`
+branch, and has Contributor rights on the demo app alone.
 
 Run the same container locally:
 ```powershell

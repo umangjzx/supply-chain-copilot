@@ -1,0 +1,83 @@
+name: Deploy demo
+
+# After CI passes on main: build the demo image, publish it to GitHub Container Registry
+# (ghcr.io/umangjzx/supply-chain-copilot:<sha> and :latest), roll it out to the Azure Container App,
+# and check that the live site serves the new commit.
+# Azure sign-in is keyless (OpenID Connect): the deploy identity trusts only this repo's main branch and
+# may only update the demo app. Needs repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-demo
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  APP: supply-chain-copilot
+  RESOURCE_GROUP: rg-supply-chain-copilot
+  SITE: https://supply-chain-copilot.thankfulhill-66967e69.eastasia.azurecontainerapps.io
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: GIT_SHA=${{ env.SHA }}
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ env.SHA }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Supply Chain Copilot public demo
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    # No `environment:` here: it would change the OIDC subject away from refs/heads/main.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Roll out the new image
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt --only-show-errors
+          az containerapp update -n "$APP" -g "$RESOURCE_GROUP" --image "$IMAGE:$SHA" \
+            --query "properties.latestRevisionName" -o tsv --only-show-errors
+      - name: Check the live site serves this commit
+        run: |
+          want="${SHA:0:7}"
+          for i in $(seq 1 40); do
+            got=$(curl -s --max-time 30 "$SITE/api/status" | python3 -c "import json,sys; print(json.load(sys.stdin).get('version',''))" 2>/dev/null || true)
+            if [ "$got" = "$want" ]; then break; fi
+            echo "live version: ${got:-?} (waiting for $want)"; sleep 15
+          done
+          [ "$got" = "$want" ] || { echo "::error::Live site did not switch to $want"; exit 1; }
+          curl -sf "$SITE/" | grep -q "Supply Chain Copilot"
+          curl -sf "$SITE/api/overview" | python3 -c "import json,sys; assert json.load(sys.stdin)['kpis']['high'] == 11"
+          echo "### Deployed \`$want\` to $SITE" >> "$GITHUB_STEP_SUMMARY"

@@ -139,6 +139,7 @@ def status():
     a = agent()
     as_of = str(wh.query("SELECT MAX(snapshot_date) AS d FROM silver_inventory").iloc[0]["d"])[:10]
     return {
+        "version": os.getenv("GIT_SHA", "dev")[:7],
         "backend": settings.backend, "as_of": as_of, "currency": settings.currency,
         "llm_provider": settings.llm_provider, "llm_model": settings.llm_model,
         "agent_ready": a is not None, "agent_error": _state["agent_error"],

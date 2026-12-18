@@ -1,5 +1,5 @@
 # Public demo image: FastAPI serves the API and the statically exported Next.js dashboard on one port.
-# Published to ghcr.io by .github/workflows/publish-image.yml and run on Azure Container Apps.
+# Published to ghcr.io by .github/workflows/deploy.yml and run on Azure Container Apps.
 #   docker build -t supply-chain-copilot .
 #   docker run -p 7860:7860 -e DATABRICKS_HOST=... -e DATABRICKS_TOKEN=... supply-chain-copilot
 
@@ -29,7 +29,10 @@ COPY --from=web /web/out ./web/out
 RUN copilot setup && chown -R user:user /app
 
 USER user
-ENV HOME=/home/user \
+# Commit the image was built from; reported by /api/status so deploys can be verified.
+ARG GIT_SHA=dev
+ENV GIT_SHA=${GIT_SHA} \
+    HOME=/home/user \
     WEB_DIST=/app/web/out \
     DEMO_MODE=1 \
     COPILOT_BACKEND=duckdb \
