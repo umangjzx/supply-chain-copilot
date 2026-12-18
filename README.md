@@ -1,5 +1,7 @@
 # 📦 Supply Chain Copilot: an agentic AI planner on a Databricks lakehouse
 
+[![CI](https://github.com/umangjzx/supply-chain-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/umangjzx/supply-chain-copilot/actions/workflows/ci.yml)
+
 Retail chains lose sales to empty shelves and tie up cash in stock that does not move. Planners spend
 hours joining sales, inventory, supplier performance and contract terms just to decide *what to order,
 where and how much*.
@@ -21,12 +23,12 @@ Nothing reaches a supplier until a human clicks **Approve** in the dashboard.
 | **Plans and uses tools** | Tool-calling loop over 6 tools: `list_tables`, `describe_table`, `run_sql`, `forecast_demand`, `search_documents`, `draft_purchase_order` |
 | **Grounded in data** | Text-to-SQL on bronze/silver/gold Delta tables (DuckDB locally, Spark / Databricks SQL in the cloud) |
 | **Reasons over documents** | RAG over supplier contracts and the internal replenishment SOP (Mosaic AI Vector Search, embeddings or BM25) |
-| **Does real maths** | Damped-trend exponential smoothing with weekly seasonality, safety stock, order-up-to policy, MOQ, shelf-life caps, unreliable-supplier buffers |
+| **Does real maths** | Exponential smoothing fitted per series, with weekly seasonality and a damped trend when it is significant; backtested against baselines; safety stock, order-up-to policy, MOQ, shelf-life caps, unreliable-supplier buffers |
 | **Takes action safely** | Can only *propose* POs; approval matrix by value; human-in-the-loop approvals; one write per turn |
 | **Guardrails** | SQL firewall (single read-only statement, no file/URL functions, forced row limit); refuses destructive requests |
 | **Self-corrects** | Tool errors go back to the model, which fixes its query and retries |
 | **Shows its work** | The dashboard streams every tool call (SQL, forecast, document search) live as the agent runs |
-| **Evaluated** | 10-case eval set (accuracy, tool use, safety, prompt injection): 10/10 on GPT-4.1-mini and on Llama 3.3 70B; 31 unit/API tests; MLflow tracing on Databricks |
+| **Evaluated** | 10-case eval set (accuracy, tool use, safety, prompt injection): 10/10 on GPT-4.1-mini and on Llama 3.3 70B; forecast backtest; 37 tests in CI; MLflow tracing on Databricks |
 
 ## Architecture
 
@@ -96,7 +98,7 @@ cd web; npm install; npm run dev
 ```
 Open http://localhost:3000. API docs are at http://localhost:8000/docs.
 
-Other commands: `copilot ask "..."`, `copilot chat`, `copilot eval`, `copilot status`, `python -m pytest`.
+Other commands: `copilot ask "..."`, `copilot chat`, `copilot eval`, `copilot backtest`, `copilot status`, `python -m pytest`.
 
 > DuckDB allows one process at a time: stop `copilot serve` before running other `copilot` commands.
 
@@ -155,6 +157,36 @@ checks tool use, answer content and that the data is unchanged.
 | gpt-4.1-mini | OpenAI API, local DuckDB | **10 / 10** | 3.6 s |
 | Llama 3.3 70B Instruct | Databricks Foundation Model API, Delta tables, Vector Search | **10 / 10** | 5.1 s |
 
+### Forecast accuracy (backtest)
+
+An agent is only as good as the numbers its tools return, so the forecast is tested on past data with
+`copilot backtest` (it also runs in CI on every push). For four cut-off dates, everything after the cut-off
+is hidden, every store × SKU is forecast 14 days ahead and compared with what actually sold: 320 series,
+17,920 daily forecasts. A separate **shift scenario** cuts one week before the end and scores only the
+series whose demand just moved by more than 30% (20 series, including all four planted surges), 7 days ahead.
+
+Error is WAPE (total absolute error ÷ total units sold; lower is better). *14-day WAPE* compares the total
+over the period, which is what sets the order quantity.
+
+| Method | Daily WAPE | 14-day WAPE | Bias | Shift scenario |
+|---|---|---|---|---|
+| **Copilot forecast** (alpha fitted per series, trend only when significant) | **21.9%** | 7.3% | −0.5% | **21.1%** |
+| Copilot v1 (fixed alpha 0.35, always-on trend) | 24.2% | 13.0% | −0.6% | 26.5% |
+| 28-day average | 23.3% | **7.1%** | −0.6% | 36.6% |
+| 7-day average | 24.3% | 10.1% | −0.6% | 31.0% |
+| Seasonal naive (same weekday last week) | 28.6% | 10.1% | −0.6% | 31.0% |
+
+What this shows:
+- **The backtest caught a bad first model.** v1 reacted to the last few days and extrapolated noise, so it
+  was nearly twice as wrong as a plain 28-day average over 14 days. Fitting the smoothing factor to each
+  series' own history (and dropping trends that are not statistically clear) fixed it. Parameters are
+  chosen from each series' history only, and the result holds on the first two cut-offs and the last two
+  separately, so it is not tuned to one period.
+- **On stable items it ties the best simple baseline** (7.3% vs 7.1%) and is the most accurate day by day,
+  because it learns the weekday pattern; that matters for *when* an item stocks out.
+- **When demand shifts, it is far better** (21% vs 31-37%). A 28-day average would under-forecast the
+  Chocolate Bar surge at ST03 by about 40% (47/day vs about 80/day actual), which means an empty shelf.
+
 ## Project structure
 
 ```
@@ -163,6 +195,7 @@ src/copilot/
   tools.py            6 tools + JSON schemas + human approval function
   guardrails.py       SQL firewall
   forecasting.py      demand forecast + replenishment policy maths
+  backtest.py         rolling-origin forecast backtest vs baselines
   rag.py              doc chunking; BM25 / embeddings / Databricks Vector Search retrievers
   warehouse.py        DuckDB | Spark | Databricks SQL behind one interface
   pipeline.py         bronze → silver → gold SQL (shared by DuckDB and Spark)
@@ -174,7 +207,7 @@ src/copilot/
 web/                  Next.js dashboard (app/, components/, lib/api.ts)
 databricks/           notebooks 01-04, MLflow agent entry point, run_notebook.py
 evals/                eval cases
-tests/                31 tests (guardrails, forecasting, tools, agent loop and API with a fake LLM)
+tests/                37 tests (guardrails, forecasting, backtest, tools, agent loop and API with a fake LLM)
 data/docs/            supplier contracts and the internal replenishment policy
 ```
 
@@ -198,12 +231,14 @@ and Bengaluru, an unreliable snack supplier (≈66% on-time), overstocked slow m
 
 - Built an **agentic AI supply-chain copilot** (LLM tool calling, text-to-SQL, RAG, forecasting) on a **Databricks lakehouse** (Delta, Unity Catalog, Vector Search, MLflow, Foundation Model APIs) that turns plain-English questions into stock-out risk analysis and policy-compliant purchase orders.
 - Designed a **medallion pipeline** (bronze/silver/gold) whose SQL runs unchanged on DuckDB and Spark, with data-quality checks and Asset Bundle jobs; verified identical results on both engines.
-- Shipped a **Next.js + FastAPI** dashboard that streams the agent's tool calls live and enforces **human-in-the-loop approval**, backed by guardrails (read-only SQL firewall, approval matrix, injection tests) and an **evaluation harness** (10/10 on GPT-4.1-mini and Llama 3.3 70B; 31 tests).
+- Shipped a **Next.js + FastAPI** dashboard that streams the agent's tool calls live and enforces **human-in-the-loop approval**, backed by guardrails (read-only SQL firewall, approval matrix, injection tests) and an **evaluation harness** (10/10 on GPT-4.1-mini and Llama 3.3 70B; 37 tests in GitHub Actions CI).
+- **Backtested the demand forecast** on 17,920 forecasts against four baselines; found the first model was worse than a 28-day average, fixed it with per-series parameter fitting, and cut error on demand surges from 37% to 21%.
 
 ## Ideas to extend
 
 - Genie space on the gold tables for business users; AI/BI dashboard
-- Train per-SKU forecasts with MLflow and serve them as a tool
+- Train a global ML forecast (e.g. LightGBM across all series) with MLflow and keep it only if it beats this backtest
+- Run the backtest on a public dataset (M5 / Walmart) to test on real demand
 - Inter-store transfer tool for overstock items
 - Deploy the dashboard (Vercel) against the Model Serving endpoint
 - On-behalf-of-user auth on the serving endpoint so writes are attributed to the planner

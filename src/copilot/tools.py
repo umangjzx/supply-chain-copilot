@@ -144,7 +144,9 @@ def forecast_demand(ctx: ToolContext, sku: str, store_id: str, horizon_days: int
                      f"total_next_{horizon}_days": round(sum(fc.daily[:horizon]), 1),
                      "total_next_7_days": round(sum(fc.daily[:7]), 1),
                      "daily_std_dev": fc.sigma, "trend_per_day": fc.trend_per_day,
-                     "method": "damped-trend exponential smoothing with day-of-week seasonality"},
+                     "smoothing_alpha": fc.alpha,
+                     "method": "exponential smoothing (alpha fitted per series), damped trend when significant, "
+                               "day-of-week seasonality"},
         "supplier": {"supplier_id": item["supplier_id"], "supplier_name": item["supplier_name"],
                      "lead_time_days": int(item["lead_time_days"]), "min_order_qty": int(supplier["min_order_qty"]),
                      "on_time_rate": None if pd.isna(on_time) else float(on_time),

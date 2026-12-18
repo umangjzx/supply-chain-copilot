@@ -1,4 +1,4 @@
-"""Command line: `copilot setup | ask | chat | eval | status`."""
+"""Command line: `copilot setup | ask | chat | eval | backtest | serve | status`."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def cmd_setup(args) -> None:
     print(f"     {len(chunks)} chunks from {len({c.doc for c in chunks})} documents "
           "(embeddings are built on first use if EMBEDDING_MODEL is set)")
     BM25Retriever(chunks)
-    print("Done. Next: `copilot ask \"Which items are at high stockout risk?\"` or `streamlit run app/streamlit_app.py`")
+    print("Done. Next: `copilot ask \"Which items are at high stockout risk?\"` or `copilot serve` + `npm run dev` in web/")
 
 
 def _print_steps(step) -> None:
@@ -92,6 +92,23 @@ def cmd_eval(args) -> None:
     sys.exit(0 if summary["passed"] == summary["cases"] else 1)
 
 
+def cmd_backtest(args) -> None:
+    from .backtest import format_report, run_backtest
+    from .warehouse import get_warehouse
+
+    wh = get_warehouse(get_settings())
+    try:
+        sales = wh.query("SELECT sale_date, store_id, sku, units_sold FROM silver_sales")
+    finally:
+        getattr(wh, "close", lambda: None)()
+    result = run_backtest(sales, horizon=args.horizon, origins=args.origins)
+    print(format_report(result))
+    out = PROJECT_ROOT / "evals" / "results" / "backtest.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(f"\nSaved -> {out}")
+
+
 def cmd_serve(args) -> None:
     import uvicorn
 
@@ -123,6 +140,10 @@ def main(argv=None) -> None:
     p = sub.add_parser("eval", help="run the evaluation set")
     p.add_argument("--only", nargs="*", help="case ids to run")
     p.set_defaults(func=cmd_eval)
+    p = sub.add_parser("backtest", help="score the demand forecast against baselines on past data")
+    p.add_argument("--horizon", type=int, default=14)
+    p.add_argument("--origins", type=int, default=4)
+    p.set_defaults(func=cmd_backtest)
     p = sub.add_parser("serve", help="run the API for the Next.js dashboard")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)

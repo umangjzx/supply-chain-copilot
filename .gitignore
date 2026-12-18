@@ -10,5 +10,4 @@ data/*.duckdb.wal
 data/rag_index*.npz
 evals/results/
 .databricks/
-.streamlit/secrets.toml
 .claude/

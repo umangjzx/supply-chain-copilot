@@ -13,6 +13,27 @@ def test_forecast_tracks_level_and_weekly_pattern():
     assert max(fc.seasonality) > 1.15  # weekend uplift learned
 
 
+def test_stable_noisy_series_gets_slow_smoothing_and_no_trend():
+    history = np.random.default_rng(3).poisson(20, 84).astype(float)
+    fc = forecast_demand(history, horizon=14)
+    assert fc.alpha <= 0.1
+    assert fc.trend_per_day == 0.0
+    assert abs(np.mean(fc.daily) - 20) < 3
+
+
+def test_level_shift_gets_fast_smoothing_and_is_followed():
+    rng = np.random.default_rng(4)
+    history = np.concatenate([rng.poisson(20, 70), rng.poisson(50, 14)]).astype(float)
+    fc = forecast_demand(history, horizon=7)
+    assert fc.alpha >= 0.3
+    assert np.mean(fc.daily) > 40  # a 28-day average would say ~35
+
+
+def test_fixed_alpha_is_respected():
+    history = np.random.default_rng(5).poisson(10, 60).astype(float)
+    assert forecast_demand(history, alpha=0.35).alpha == 0.35
+
+
 def test_stockout_and_order_quantity():
     plan = plan_replenishment([10.0] * 30, on_hand=25, incoming=[], lead_time_days=5, sigma=3, moq=50)
     assert plan.projected_stockout_day == 3

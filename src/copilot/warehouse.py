@@ -69,7 +69,7 @@ class DuckDBWarehouse(Warehouse):
             if "being used by another process" in str(exc) or "lock" in str(exc).lower():
                 raise RuntimeError(
                     "The local lakehouse is open in another program (DuckDB allows one writer at a time). "
-                    "Close the Streamlit app or other `copilot` command and try again.") from exc
+                    "Stop `copilot serve` or any other `copilot` command and try again.") from exc
             raise
         self._lock = threading.Lock()
 

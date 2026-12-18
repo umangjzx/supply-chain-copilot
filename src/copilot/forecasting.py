@@ -4,6 +4,16 @@ Damped-trend exponential smoothing on a day-of-week de-seasonalised series. It i
 enough to run inside a tool call for any store x SKU, and every number it returns can be
 explained to a planner. (On Databricks you can swap in a model trained with MLflow
 across all series; the tool contract stays the same.)
+
+Both parameters are chosen per series from its own history, never from future data:
+- the smoothing factor alpha minimises one-step-ahead error over the last 8 weeks, so a
+  stable, noisy item averages over many weeks while an item whose demand has shifted
+  follows the new level quickly;
+- the trend is used only when it is statistically clear (|slope| > 2 standard errors over
+  the last 4 weeks), otherwise noise would be extrapolated.
+A fixed alpha of 0.35 with an always-on trend scored worse than a plain 28-day average in
+the backtest (`copilot backtest`); the fitted version matches it on stable items, beats it
+day by day, and reacts to surges that the average misses.
 """
 
 from __future__ import annotations
@@ -14,19 +24,39 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 SERVICE_LEVEL_Z = {0.90: 1.28, 0.95: 1.65, 0.98: 2.05, 0.99: 2.33}
+ALPHA_GRID = (0.05, 0.1, 0.15, 0.2, 0.3, 0.45, 0.6)
+TREND_T_MIN = 2.0
 
 
 @dataclass
 class Forecast:
     daily: list[float]          # forecast for day 1..horizon after the last observed day
     level: float                # de-seasonalised demand level today
-    trend_per_day: float
+    trend_per_day: float        # 0 when the trend is not statistically clear
     sigma: float                # daily demand standard deviation (recent)
     seasonality: list[float]    # 7 multipliers, aligned so index 0 = day 1 of the forecast
+    alpha: float                # smoothing factor fitted for this series
 
 
-def forecast_demand(history: np.ndarray, horizon: int = 28, alpha: float = 0.35, phi: float = 0.85) -> Forecast:
-    """`history` is daily units, oldest first, with zeros for days without sales."""
+def _fit_level(deseason: np.ndarray, alphas: tuple[float, ...], fit_window: int = 56) -> tuple[float, float]:
+    """Simple exponential smoothing; returns (alpha, final level) with the lowest one-step-ahead
+    squared error over the last `fit_window` days."""
+    n, warmup = len(deseason), min(7, len(deseason) - 1)
+    best = None
+    for alpha in alphas:
+        level, sse = deseason[:warmup].mean(), 0.0
+        for i in range(warmup, n):
+            if i >= n - fit_window:
+                sse += (deseason[i] - level) ** 2
+            level = alpha * deseason[i] + (1 - alpha) * level
+        if best is None or sse < best[0] - 1e-9:
+            best = (sse, alpha, level)
+    return best[1], float(best[2])
+
+
+def forecast_demand(history: np.ndarray, horizon: int = 28, alpha: float | None = None, phi: float = 0.85) -> Forecast:
+    """`history` is daily units, oldest first, with zeros for days without sales.
+    `alpha=None` fits the smoothing factor to the series; pass a number to fix it."""
     y = np.asarray(history, dtype=float)
     if len(y) < 14:
         raise ValueError("Need at least 14 days of history to forecast.")
@@ -42,12 +72,15 @@ def forecast_demand(history: np.ndarray, horizon: int = 28, alpha: float = 0.35,
     factors = np.where(factors <= 0, 1.0, factors)
 
     deseason = y / factors[np.arange(n) % 7]
-    level = deseason[0]
-    for value in deseason[1:]:
-        level = alpha * value + (1 - alpha) * level
-    # Trend from the last 21 days, damped so it never runs away.
-    window = deseason[-21:]
-    slope = float(np.polyfit(np.arange(len(window)), window, 1)[0])
+    alpha, level = _fit_level(deseason, ALPHA_GRID if alpha is None else (alpha,))
+
+    # Trend over the last 4 weeks, kept only if clearly different from zero, and damped.
+    window = deseason[-28:]
+    x = np.arange(len(window))
+    slope, intercept = np.polyfit(x, window, 1)
+    resid = window - (slope * x + intercept)
+    se = math.sqrt(resid.var(ddof=2) / ((x - x.mean()) ** 2).sum()) if len(window) > 2 else 0.0
+    slope = float(slope) if abs(slope) > TREND_T_MIN * se else 0.0
 
     daily, cumulative = [], 0.0
     for h in range(1, horizon + 1):
@@ -56,8 +89,8 @@ def forecast_demand(history: np.ndarray, horizon: int = 28, alpha: float = 0.35,
 
     sigma = float(np.std(y[-28:], ddof=1))
     season_aligned = [float(factors[(n - 1 + h) % 7]) for h in range(1, 8)]
-    return Forecast([round(d, 2) for d in daily], round(float(level), 2), round(slope, 3),
-                    round(sigma, 2), season_aligned)
+    return Forecast([round(d, 2) for d in daily], round(level, 2), round(slope, 3),
+                    round(sigma, 2), season_aligned, alpha)
 
 
 @dataclass
