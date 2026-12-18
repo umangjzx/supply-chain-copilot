@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/umangjzx/supply-chain-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/umangjzx/supply-chain-copilot/actions/workflows/ci.yml)
 
+**Live demo:** https://supply-chain-copilot.thankfulhill-66967e69.eastasia.azurecontainerapps.io (public, rate-limited; synthetic data; Llama 3.3 70B on Databricks; the first visit after a quiet spell takes a few seconds while the app scales up)
+
 Retail chains lose sales to empty shelves and tie up cash in stock that does not move. Planners spend
 hours joining sales, inventory, supplier performance and contract terms just to decide *what to order,
 where and how much*.
@@ -112,14 +114,15 @@ image, and the agent uses **Llama 3.3 70B on Databricks Foundation Model APIs**.
   (`DEMO_MODE=1`, tunable with `DEMO_QUESTIONS_PER_HOUR` / `DEMO_QUESTIONS_PER_DAY`);
 - the Databricks token is stored only as a Container Apps secret, never in the image or the repo;
 - visitors' approvals change only the running container's copy of the data, which resets on restart;
-- the app scales to zero when idle, so it costs nothing between visits (the first request after a quiet
+- it runs in East Asia (one of the regions Azure for Students allows) on one 0.5 vCPU / 1 GiB replica and
+  scales to zero when idle, so it costs nothing between visits (the first request after a quiet
   spell takes a few seconds longer).
 
 Delivery: CI builds and smoke-tests the image on every push; after CI passes on `main`,
 `.github/workflows/publish-image.yml` publishes it to `ghcr.io/umangjzx/supply-chain-copilot`. To roll out a
 new image (Azure CLI, `az login` first):
 ```powershell
-az containerapp update -n supply-chain-copilot -g rg-supply-chain-copilot --image ghcr.io/umangjzx/supply-chain-copilot:latest
+az containerapp update -n supply-chain-copilot -g rg-supply-chain-copilot --image ghcr.io/umangjzx/supply-chain-copilot:<commit sha>
 ```
 
 Run the same container locally:
