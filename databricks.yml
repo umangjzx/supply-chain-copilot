@@ -1,0 +1,45 @@
+# Databricks Asset Bundle: deploy the lakehouse refresh job with
+#   databricks bundle validate
+#   databricks bundle deploy -t dev
+#   databricks bundle run lakehouse_refresh -t dev
+bundle:
+  name: supply-chain-copilot
+
+variables:
+  catalog:
+    description: Unity Catalog catalog (Free Edition default is "workspace")
+    default: workspace
+  schema:
+    default: supply_chain
+
+resources:
+  jobs:
+    lakehouse_refresh:
+      name: supply-chain-copilot-refresh
+      # Serverless compute: no cluster definition needed
+      schedule:
+        quartz_cron_expression: "0 0 5 * * ?"   # daily 05:00
+        timezone_id: Asia/Kolkata
+        pause_status: PAUSED
+      tasks:
+        - task_key: bronze_ingest
+          notebook_task:
+            notebook_path: ./databricks/notebooks/01_bronze_ingest.py
+            base_parameters: {catalog: "${var.catalog}", schema: "${var.schema}"}
+        - task_key: silver_gold
+          depends_on: [{task_key: bronze_ingest}]
+          notebook_task:
+            notebook_path: ./databricks/notebooks/02_silver_gold.py
+            base_parameters: {catalog: "${var.catalog}", schema: "${var.schema}"}
+        - task_key: vector_index
+          depends_on: [{task_key: silver_gold}]
+          notebook_task:
+            notebook_path: ./databricks/notebooks/03_vector_search.py
+            base_parameters: {catalog: "${var.catalog}", schema: "${var.schema}"}
+
+targets:
+  dev:
+    mode: development
+    default: true
+    # workspace:
+    #   host: https://<your-workspace>.cloud.databricks.com   (or https://adb-<id>.azuredatabricks.net)

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "supply-chain-copilot"
+version = "0.1.0"
+description = "Agentic AI supply-chain copilot on a Databricks-style lakehouse: tool-calling LLM agent over Delta/DuckDB tables, demand forecasting, contract RAG and human-approved purchase orders."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "duckdb>=1.1",
+    "pandas>=2.2",
+    "numpy>=1.26",
+    "openai>=1.50",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+ui = ["streamlit>=1.40"]
+dev = ["pytest>=8"]
+databricks = ["databricks-sdk>=0.40", "databricks-vectorsearch>=0.40", "mlflow>=3.0", "databricks-agents>=1.0"]
+
+[project.scripts]
+copilot = "copilot.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

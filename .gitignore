@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.env
+data/raw/
+data/*.duckdb
+data/*.duckdb.wal
+data/rag_index*.npz
+evals/results/
+.databricks/
+.streamlit/secrets.toml
+.claude/
