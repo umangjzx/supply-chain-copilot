@@ -8,18 +8,27 @@ Endpoints
   POST /api/chat                        Server-Sent Events: one `step` per tool call, then `final`
   GET  /api/proposals                   purchase-order proposals
   POST /api/proposals/{id}/decision     human approval / rejection (never callable by the agent)
+
+Public demo (DEMO_MODE=1): questions are rate-limited per visitor and per day, and long inputs are
+refused, so a public URL cannot run up the LLM bill or quota. WEB_DIST=<folder> also serves the
+statically exported dashboard from the same origin (one container, one URL).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import threading
+import time
+from collections import deque
 from datetime import date, datetime
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .agent import SupplyChainAgent
@@ -36,6 +45,59 @@ app.add_middleware(
 
 _lock = threading.Lock()
 _state: dict = {"warehouse": None, "agent": None, "agent_error": None}
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, default))
+    except ValueError:
+        return default
+
+
+class DemoLimits:
+    """In-memory limits for a public demo: N questions per visitor per hour and M per day in total."""
+
+    def __init__(self, enabled: bool, per_hour: int = 10, per_day: int = 150, max_chars: int = 600,
+                 max_messages: int = 12):
+        self.enabled, self.per_hour, self.per_day = enabled, per_hour, per_day
+        self.max_chars, self.max_messages = max_chars, max_messages
+        self._visitors: dict[str, deque] = {}
+        self._day, self._today = date.today(), 0
+        self._lock = threading.Lock()
+
+    def remaining_today(self) -> int:
+        with self._lock:
+            return self.per_day - (self._today if self._day == date.today() else 0)
+
+    def check(self, visitor: str) -> None:
+        if not self.enabled:
+            return
+        now = time.time()
+        with self._lock:
+            if self._day != date.today():
+                self._day, self._today = date.today(), 0
+            if self._today >= self.per_day:
+                raise HTTPException(429, "The demo has answered its daily quota of questions. Please come back "
+                                         "tomorrow, or run it yourself from the GitHub repo.")
+            recent = self._visitors.setdefault(visitor, deque())
+            while recent and now - recent[0] > 3600:
+                recent.popleft()
+            if len(recent) >= self.per_hour:
+                wait = int(3600 - (now - recent[0])) // 60 + 1
+                raise HTTPException(429, f"Demo limit: {self.per_hour} questions per hour. Try again in {wait} min.")
+            recent.append(now)
+            self._today += 1
+            if len(self._visitors) > 10_000:  # forget idle visitors
+                self._visitors = {k: v for k, v in self._visitors.items() if v and now - v[-1] < 3600}
+
+
+limits = DemoLimits(os.getenv("DEMO_MODE", "") in {"1", "true", "yes"}, _env_int("DEMO_QUESTIONS_PER_HOUR", 10),
+                    _env_int("DEMO_QUESTIONS_PER_DAY", 150))
+
+
+def _visitor(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
 
 
 def warehouse():
@@ -81,6 +143,8 @@ def status():
         "llm_provider": settings.llm_provider, "llm_model": settings.llm_model,
         "agent_ready": a is not None, "agent_error": _state["agent_error"],
         "retriever": getattr(a.ctx.retriever, "kind", None) if a else None,
+        "demo": {"questions_per_hour": limits.per_hour, "questions_left_today": limits.remaining_today(),
+                 "max_question_chars": limits.max_chars} if limits.enabled else None,
     }
 
 
@@ -170,11 +234,18 @@ class ChatRequest(BaseModel):
 
 
 @app.post("/api/chat")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, request: Request):
     a = agent()
     if a is None:
         raise HTTPException(503, _state["agent_error"] or "Agent unavailable")
     history = [m.model_dump() for m in req.messages]
+    if limits.enabled:
+        if history[-1]["role"] != "user" or len(history[-1]["content"]) > limits.max_chars:
+            raise HTTPException(422, f"Questions are limited to {limits.max_chars} characters in the demo.")
+        history = history[-limits.max_messages:]
+        if history[0]["role"] != "user":
+            history = history[1:]
+        limits.check(_visitor(request))
 
     def events():
         try:
@@ -191,3 +262,25 @@ def chat(req: ChatRequest):
 
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ----------------------------------------------------------------------------- dashboard (static export)
+class DashboardFiles(StaticFiles):
+    """Static export of the Next.js app. The client prefetches segment payloads as
+    `__next.<segment>.__PAGE__.txt`, while the export writes them as `__next.<segment>/__PAGE__.txt`;
+    serve the second for the first so client-side navigation works without a full reload."""
+
+    _SEGMENT = re.compile(r"__next\.(.+)\.__PAGE__\.txt$")
+
+    async def get_response(self, path, scope):
+        alt = self._SEGMENT.sub(r"__next.\1/__PAGE__.txt", path)
+        if alt != path:
+            full, stat = self.lookup_path(path)
+            if stat is None and self.lookup_path(alt)[1] is not None:
+                path = alt
+        return await super().get_response(path, scope)
+
+
+_web_dist = os.getenv("WEB_DIST")
+if _web_dist and Path(_web_dist).is_dir():
+    app.mount("/", DashboardFiles(directory=_web_dist, html=True), name="web")

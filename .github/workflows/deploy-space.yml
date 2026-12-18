@@ -1,0 +1,46 @@
+name: Deploy demo
+
+# Deploys to the Hugging Face Space after CI passes on main (or by hand from the Actions tab).
+# Needs: secret HF_TOKEN, variable HF_SPACE (<owner>/<name>), secrets DATABRICKS_HOST and DATABRICKS_TOKEN.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-space
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_SPACE: ${{ vars.HF_SPACE }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - id: cfg
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
+            echo "::notice::HF_TOKEN secret or HF_SPACE variable not set, skipping deploy."
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.cfg.outputs.skip != '1'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - if: steps.cfg.outputs.skip != '1'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: steps.cfg.outputs.skip != '1'
+        run: pip install "huggingface_hub>=0.26"
+      - if: steps.cfg.outputs.skip != '1'
+        run: python deploy/push_space.py

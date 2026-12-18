@@ -1,6 +1,8 @@
 // Typed client for the FastAPI backend (`copilot serve`).
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+// Empty string = same origin (the demo container serves the dashboard and the API together).
+const configured = process.env.NEXT_PUBLIC_API_URL;
+export const API_URL = configured === undefined ? "http://127.0.0.1:8000" : configured.replace(/\/$/, "");
 
 export type Risk = "HIGH" | "MEDIUM" | "LOW" | "OVERSTOCK";
 
@@ -13,6 +15,7 @@ export interface Status {
   agent_ready: boolean;
   agent_error: string | null;
   retriever: string | null;
+  demo: { questions_per_hour: number; questions_left_today: number; max_question_chars: number } | null;
 }
 
 export interface InventoryItem {

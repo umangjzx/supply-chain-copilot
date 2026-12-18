@@ -53,3 +53,24 @@ jobs:
       - run: npm run lint
       - name: Build (includes the TypeScript check)
         run: npm run build
+
+  container:
+    name: Demo container (build + smoke test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t copilot-demo .
+      - name: Run without LLM secrets and check pages and API
+        run: |
+          docker run -d --name demo -p 7860:7860 copilot-demo
+          for i in $(seq 1 30); do curl -sf http://localhost:7860/api/status > status.json && break; sleep 2; done
+          cat status.json; echo
+          python3 -c "import json; s = json.load(open('status.json')); assert s['demo'] and s['as_of'] == '2026-12-15', s"
+          curl -sf http://localhost:7860/ | grep -q "Supply Chain Copilot"
+          curl -sf http://localhost:7860/copilot/ > /dev/null
+          curl -sf http://localhost:7860/approvals/__next.approvals.__PAGE__.txt > /dev/null
+          curl -sf http://localhost:7860/api/overview | python3 -c "import json, sys; assert json.load(sys.stdin)['kpis']['high'] == 11"
+          echo "smoke test passed"
+      - if: failure()
+        run: docker logs demo

@@ -58,3 +58,30 @@ def test_approval_flow(client, ctx):
     again = client.post(f"/api/proposals/{pid}/decision", json={"approve": False, "reviewer": "Asha"})
     assert again.status_code == 409
     assert client.post("/api/proposals/PR-NOPE/decision", json={"approve": True, "reviewer": "Asha"}).status_code == 404
+
+
+def test_demo_limits(client, ctx, monkeypatch):
+    llm = FakeLLM([(None, "ok")] * 5)
+    monkeypatch.setitem(api._state, "agent", SupplyChainAgent(llm, ctx, model="fake"))
+    monkeypatch.setattr(api, "limits", api.DemoLimits(True, per_hour=2, per_day=3, max_chars=50))
+    ask = lambda ip, text="hi": client.post("/api/chat", json={"messages": [{"role": "user", "content": text}]},
+                                            headers={"x-forwarded-for": ip})
+    assert ask("1.1.1.1", "x" * 51).status_code == 422          # too long, not counted
+    assert ask("1.1.1.1").status_code == 200
+    assert ask("1.1.1.1").status_code == 200
+    blocked = ask("1.1.1.1")
+    assert blocked.status_code == 429 and "per hour" in blocked.json()["detail"]
+    assert ask("2.2.2.2").status_code == 200                    # another visitor; 3rd of 3 today
+    assert "daily" in ask("3.3.3.3").json()["detail"]
+    assert client.get("/api/status").json()["demo"]["questions_left_today"] == 0
+
+
+def test_dashboard_files_serve_prefetch_payloads(tmp_path):
+    import asyncio
+
+    (tmp_path / "copilot" / "__next.copilot").mkdir(parents=True)
+    (tmp_path / "copilot" / "__next.copilot" / "__PAGE__.txt").write_text("payload")
+    files = api.DashboardFiles(directory=tmp_path, html=True)
+    scope = {"type": "http", "method": "GET", "headers": []}
+    res = asyncio.run(files.get_response("copilot/__next.copilot.__PAGE__.txt", scope))
+    assert res.status_code == 200 and str(res.path).endswith("__PAGE__.txt")

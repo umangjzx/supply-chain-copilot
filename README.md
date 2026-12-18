@@ -28,7 +28,7 @@ Nothing reaches a supplier until a human clicks **Approve** in the dashboard.
 | **Guardrails** | SQL firewall (single read-only statement, no file/URL functions, forced row limit); refuses destructive requests |
 | **Self-corrects** | Tool errors go back to the model, which fixes its query and retries |
 | **Shows its work** | The dashboard streams every tool call (SQL, forecast, document search) live as the agent runs |
-| **Evaluated** | 10-case eval set (accuracy, tool use, safety, prompt injection): 10/10 on GPT-4.1-mini and on Llama 3.3 70B; forecast backtest; 37 tests in CI; MLflow tracing on Databricks |
+| **Evaluated** | 10-case eval set (accuracy, tool use, safety, prompt injection): 10/10 on GPT-4.1-mini and on Llama 3.3 70B; forecast backtest; 39 tests in CI; MLflow tracing on Databricks |
 
 ## Architecture
 
@@ -101,6 +101,33 @@ Open http://localhost:3000. API docs are at http://localhost:8000/docs.
 Other commands: `copilot ask "..."`, `copilot chat`, `copilot eval`, `copilot backtest`, `copilot status`, `python -m pytest`.
 
 > DuckDB allows one process at a time: stop `copilot serve` before running other `copilot` commands.
+
+## Public demo (Hugging Face Spaces)
+
+The demo runs as **one Docker container** (`Dockerfile`): the Next.js dashboard is exported as static files
+and served by FastAPI, next to the API, on one URL. The lakehouse is the synthetic DuckDB one built into the
+image, and the agent uses **Llama 3.3 70B on Databricks Foundation Model APIs**. Because the URL is public:
+
+- questions are limited per visitor (10 per hour) and in total (150 per day), and inputs to 600 characters
+  (`DEMO_MODE=1`, tunable with `DEMO_QUESTIONS_PER_HOUR` / `DEMO_QUESTIONS_PER_DAY`);
+- the Databricks token lives only in the Space's private secrets, never in the image or the repo;
+- visitors' approvals change only the container's copy of the data, which resets when the Space restarts.
+
+Deployment is continuous: after CI passes on `main`, `.github/workflows/deploy-space.yml` runs
+`deploy/push_space.py`, which uploads the files the image needs, sets the Space secrets and waits until the
+Space is running. CI also builds the image and smoke-tests it on every push.
+
+To deploy your own copy, set these in the GitHub repo (*Settings → Secrets and variables → Actions*):
+secret `HF_TOKEN` (Hugging Face token with write access), variable `HF_SPACE` (`<hf-user>/supply-chain-copilot`),
+and secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN`. Then run *Actions → Deploy demo → Run workflow*.
+
+Run the same container locally:
+```powershell
+docker build -t supply-chain-copilot .
+```
+```powershell
+docker run -p 7860:7860 -e DATABRICKS_HOST=https://<workspace>.cloud.databricks.com -e DATABRICKS_TOKEN=<token> supply-chain-copilot
+```
 
 ## Choose your LLM
 
@@ -206,8 +233,10 @@ src/copilot/
   cli.py              `copilot` command
 web/                  Next.js dashboard (app/, components/, lib/api.ts)
 databricks/           notebooks 01-04, MLflow agent entry point, run_notebook.py
+deploy/               push_space.py: continuous deployment to Hugging Face Spaces
+Dockerfile            one-container public demo (static dashboard + API)
 evals/                eval cases
-tests/                37 tests (guardrails, forecasting, backtest, tools, agent loop and API with a fake LLM)
+tests/                39 tests (guardrails, forecasting, backtest, tools, agent loop and API with a fake LLM)
 data/docs/            supplier contracts and the internal replenishment policy
 ```
 
@@ -231,7 +260,7 @@ and Bengaluru, an unreliable snack supplier (≈66% on-time), overstocked slow m
 
 - Built an **agentic AI supply-chain copilot** (LLM tool calling, text-to-SQL, RAG, forecasting) on a **Databricks lakehouse** (Delta, Unity Catalog, Vector Search, MLflow, Foundation Model APIs) that turns plain-English questions into stock-out risk analysis and policy-compliant purchase orders.
 - Designed a **medallion pipeline** (bronze/silver/gold) whose SQL runs unchanged on DuckDB and Spark, with data-quality checks and Asset Bundle jobs; verified identical results on both engines.
-- Shipped a **Next.js + FastAPI** dashboard that streams the agent's tool calls live and enforces **human-in-the-loop approval**, backed by guardrails (read-only SQL firewall, approval matrix, injection tests) and an **evaluation harness** (10/10 on GPT-4.1-mini and Llama 3.3 70B; 37 tests in GitHub Actions CI).
+- Shipped a **Next.js + FastAPI** dashboard that streams the agent's tool calls live and enforces **human-in-the-loop approval**, backed by guardrails (read-only SQL firewall, approval matrix, injection tests) and an **evaluation harness** (10/10 on GPT-4.1-mini and Llama 3.3 70B; 39 tests in GitHub Actions CI).
 - **Backtested the demand forecast** on 17,920 forecasts against four baselines; found the first model was worse than a 28-day average, fixed it with per-series parameter fitting, and cut error on demand surges from 37% to 21%.
 
 ## Ideas to extend
@@ -240,5 +269,4 @@ and Bengaluru, an unreliable snack supplier (≈66% on-time), overstocked slow m
 - Train a global ML forecast (e.g. LightGBM across all series) with MLflow and keep it only if it beats this backtest
 - Run the backtest on a public dataset (M5 / Walmart) to test on real demand
 - Inter-store transfer tool for overstock items
-- Deploy the dashboard (Vercel) against the Model Serving endpoint
 - On-behalf-of-user auth on the serving endpoint so writes are attributed to the planner

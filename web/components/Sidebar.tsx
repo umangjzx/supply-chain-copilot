@@ -42,30 +42,30 @@ export default function Sidebar() {
   }, []);
 
   return (
-    <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col bg-slate-900 text-slate-300">
-      <div className="flex items-center gap-2.5 px-5 py-5">
+    <aside className="sticky top-0 z-20 flex h-14 w-full shrink-0 items-center bg-slate-900 text-slate-300 md:h-screen md:w-60 md:flex-col md:items-stretch">
+      <div className="flex shrink-0 items-center gap-2.5 px-4 md:px-5 md:py-5">
         <div className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-500 text-white">
           <Package size={18} />
         </div>
-        <div>
+        <div className="hidden sm:block">
           <p className="text-sm font-semibold text-white">Supply Chain</p>
           <p className="text-xs text-slate-400">Copilot</p>
         </div>
       </div>
 
-      <nav className="mt-2 flex flex-col gap-1 px-3">
+      <nav className="flex flex-1 gap-1 px-1 md:mt-2 md:flex-none md:flex-col md:px-3">
         {NAV.map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
           return (
             <Link
               key={href}
               href={href}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+              className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors md:gap-3 md:px-3 ${
                 active ? "bg-slate-800 text-white" : "hover:bg-slate-800/60 hover:text-white"
               }`}
             >
               <Icon size={17} />
-              <span className="flex-1">{label}</span>
+              <span className="md:flex-1">{label}</span>
               {href === "/approvals" && pending > 0 && (
                 <span className="rounded-full bg-amber-400 px-2 py-0.5 text-xs font-semibold text-slate-900">{pending}</span>
               )}
@@ -74,7 +74,7 @@ export default function Sidebar() {
         })}
       </nav>
 
-      <div className="mt-auto border-t border-slate-800 px-5 py-4 text-xs">
+      <div className="mt-auto hidden border-t border-slate-800 px-5 py-4 text-xs md:block">
         {offline ? (
           <p className="flex items-center gap-2 text-red-300">
             <span className="h-2 w-2 rounded-full bg-red-400" /> API offline
@@ -94,6 +94,13 @@ export default function Sidebar() {
             <div>
               Data as of <span className="text-slate-300">{status.as_of}</span>
             </div>
+            {status.demo && (
+              <div className="mt-3 rounded-md bg-slate-800 px-2.5 py-2 leading-relaxed text-slate-400">
+                <span className="font-medium text-slate-200">Public demo.</span> Synthetic data; approvals reset when
+                the app restarts. {status.demo.questions_per_hour} questions per hour,{" "}
+                {status.demo.questions_left_today} left today.
+              </div>
+            )}
           </dl>
         ) : (
           <p className="text-slate-500">Connecting…</p>
