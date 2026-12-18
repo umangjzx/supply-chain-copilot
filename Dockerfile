@@ -1,5 +1,5 @@
 # Public demo image: FastAPI serves the API and the statically exported Next.js dashboard on one port.
-# Built by Hugging Face Spaces (see deploy/push_space.py) and by CI.
+# Published to ghcr.io by .github/workflows/publish-image.yml and run on Azure Container Apps.
 #   docker build -t supply-chain-copilot .
 #   docker run -p 7860:7860 -e DATABRICKS_HOST=... -e DATABRICKS_TOKEN=... supply-chain-copilot
 

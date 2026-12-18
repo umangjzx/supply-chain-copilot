@@ -102,7 +102,7 @@ Other commands: `copilot ask "..."`, `copilot chat`, `copilot eval`, `copilot ba
 
 > DuckDB allows one process at a time: stop `copilot serve` before running other `copilot` commands.
 
-## Public demo (Hugging Face Spaces)
+## Public demo (Azure Container Apps)
 
 The demo runs as **one Docker container** (`Dockerfile`): the Next.js dashboard is exported as static files
 and served by FastAPI, next to the API, on one URL. The lakehouse is the synthetic DuckDB one built into the
@@ -110,23 +110,21 @@ image, and the agent uses **Llama 3.3 70B on Databricks Foundation Model APIs**.
 
 - questions are limited per visitor (10 per hour) and in total (150 per day), and inputs to 600 characters
   (`DEMO_MODE=1`, tunable with `DEMO_QUESTIONS_PER_HOUR` / `DEMO_QUESTIONS_PER_DAY`);
-- the Databricks token lives only in the Space's private secrets, never in the image or the repo;
-- visitors' approvals change only the container's copy of the data, which resets when the Space restarts.
+- the Databricks token is stored only as a Container Apps secret, never in the image or the repo;
+- visitors' approvals change only the running container's copy of the data, which resets on restart;
+- the app scales to zero when idle, so it costs nothing between visits (the first request after a quiet
+  spell takes a few seconds longer).
 
-Deployment is continuous: after CI passes on `main`, `.github/workflows/deploy-space.yml` runs
-`deploy/push_space.py`, which uploads the files the image needs, sets the Space secrets and waits until the
-Space is running. CI also builds the image and smoke-tests it on every push.
-
-To deploy your own copy, set these in the GitHub repo (*Settings → Secrets and variables → Actions*):
-secret `HF_TOKEN` (Hugging Face token with write access), variable `HF_SPACE` (`<hf-user>/supply-chain-copilot`),
-and secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN`. Then run *Actions → Deploy demo → Run workflow*.
+Delivery: CI builds and smoke-tests the image on every push; after CI passes on `main`,
+`.github/workflows/publish-image.yml` publishes it to `ghcr.io/umangjzx/supply-chain-copilot`. To roll out a
+new image (Azure CLI, `az login` first):
+```powershell
+az containerapp update -n supply-chain-copilot -g rg-supply-chain-copilot --image ghcr.io/umangjzx/supply-chain-copilot:latest
+```
 
 Run the same container locally:
 ```powershell
-docker build -t supply-chain-copilot .
-```
-```powershell
-docker run -p 7860:7860 -e DATABRICKS_HOST=https://<workspace>.cloud.databricks.com -e DATABRICKS_TOKEN=<token> supply-chain-copilot
+docker run -p 7860:7860 -e DATABRICKS_HOST=https://<workspace>.cloud.databricks.com -e DATABRICKS_TOKEN=<token> ghcr.io/umangjzx/supply-chain-copilot
 ```
 
 ## Choose your LLM
@@ -233,7 +231,6 @@ src/copilot/
   cli.py              `copilot` command
 web/                  Next.js dashboard (app/, components/, lib/api.ts)
 databricks/           notebooks 01-04, MLflow agent entry point, run_notebook.py
-deploy/               push_space.py: continuous deployment to Hugging Face Spaces
 Dockerfile            one-container public demo (static dashboard + API)
 evals/                eval cases
 tests/                39 tests (guardrails, forecasting, backtest, tools, agent loop and API with a fake LLM)
