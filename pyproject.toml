@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ui = ["streamlit>=1.40"]
+api = ["fastapi>=0.115", "uvicorn[standard]>=0.30"]
 dev = ["pytest>=8"]
 databricks = ["databricks-sdk>=0.40", "httpx>=0.27","databricks-vectorsearch>=0.40", "mlflow>=3.0", "databricks-agents>=1.0"]
 

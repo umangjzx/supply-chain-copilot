@@ -92,6 +92,13 @@ def cmd_eval(args) -> None:
     sys.exit(0 if summary["passed"] == summary["cases"] else 1)
 
 
+def cmd_serve(args) -> None:
+    import uvicorn
+
+    print(f"API on http://localhost:{args.port}  (docs: /docs). Start the dashboard with `npm run dev` in web/.")
+    uvicorn.run("copilot.api:app", host=args.host, port=args.port, reload=args.reload)
+
+
 def cmd_status(args) -> None:
     s = get_settings()
     print(json.dumps({
@@ -116,6 +123,11 @@ def main(argv=None) -> None:
     p = sub.add_parser("eval", help="run the evaluation set")
     p.add_argument("--only", nargs="*", help="case ids to run")
     p.set_defaults(func=cmd_eval)
+    p = sub.add_parser("serve", help="run the API for the Next.js dashboard")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--reload", action="store_true")
+    p.set_defaults(func=cmd_serve)
     sub.add_parser("status", help="show configuration").set_defaults(func=cmd_status)
     args = parser.parse_args(argv)
     args.func(args)

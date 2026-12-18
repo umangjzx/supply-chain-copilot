@@ -95,6 +95,15 @@ class SupplyChainAgent:
 
     def run(self, question_or_messages: str | list[dict], on_step=None) -> AgentResult:
         """Answer a question. Pass prior chat messages (role/content dicts) for multi-turn chat."""
+        for kind, payload in self.stream(question_or_messages):
+            if kind == "step" and on_step:
+                on_step(payload)
+            elif kind == "final":
+                return payload
+        raise RuntimeError("Agent stream ended without a final answer")
+
+    def stream(self, question_or_messages: str | list[dict]):
+        """Yield ("step", Step) after each tool call, then ("final", AgentResult)."""
         start = time.perf_counter()
         history = ([{"role": "user", "content": question_or_messages}]
                    if isinstance(question_or_messages, str) else list(question_or_messages))
@@ -115,8 +124,10 @@ class SupplyChainAgent:
             tool_calls = list(msg.tool_calls or [])
 
             if not tool_calls:
-                return AgentResult(msg.content or "", steps, messages + [{"role": "assistant", "content": msg.content}],
-                                   usage, time.perf_counter() - start)
+                yield "final", AgentResult(msg.content or "", steps,
+                                           messages + [{"role": "assistant", "content": msg.content}],
+                                           usage, time.perf_counter() - start)
+                return
 
             messages.append({"role": "assistant", "content": msg.content or "", "tool_calls": [
                 {"id": tc.id, "type": "function",
@@ -132,16 +143,15 @@ class SupplyChainAgent:
                     wrote = wrote or (name in WRITE_TOOLS and isinstance(result, dict) and result.get("created"))
                 step = Step(name, tc.function.arguments, result, round(time.perf_counter() - t0, 3))
                 steps.append(step)
-                if on_step:
-                    on_step(step)
+                yield "step", step
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": to_json(result)})
 
         # Out of steps: ask the model for a final answer without tools.
         messages.append({"role": "user", "content": "Stop calling tools. Give your best final answer now from what you have."})
         response = self.client.chat.completions.create(model=self.model, messages=messages, temperature=self.temperature)
         answer = response.choices[0].message.content or ""
-        return AgentResult(answer, steps, messages + [{"role": "assistant", "content": answer}], usage,
-                           time.perf_counter() - start)
+        yield "final", AgentResult(answer, steps, messages + [{"role": "assistant", "content": answer}], usage,
+                                   time.perf_counter() - start)
 
 
 def build_agent(settings: Settings | None = None, spark=None) -> SupplyChainAgent:
