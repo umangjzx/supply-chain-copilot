@@ -119,19 +119,21 @@ class EmbeddingRetriever:
 class VectorSearchRetriever:
     kind = "databricks_vector_search"
 
-    def __init__(self, index_name: str, endpoint_name: str | None = None):
-        from databricks.vector_search.client import VectorSearchClient
+    def __init__(self, index_name: str, client=None):
+        # The Databricks SDK works with any auth: notebook context, Model Serving, PAT or browser login.
+        from databricks.sdk import WorkspaceClient
 
-        client = VectorSearchClient(disable_notice=True)
-        self.index = (client.get_index(endpoint_name=endpoint_name, index_name=index_name)
-                      if endpoint_name else client.get_index(index_name=index_name))
+        self.w = client or WorkspaceClient()
+        self.index_name = index_name
+        self.w.vector_search_indexes.get_index(index_name)  # fail fast if missing or no access
 
     def search(self, query: str, k: int = 4) -> list[dict]:
-        resp = self.index.similarity_search(query_text=query, num_results=k,
-                                            columns=["doc", "title", "section", "text"])
-        cols = [c["name"] for c in resp["manifest"]["columns"]]
+        resp = self.w.vector_search_indexes.query_index(
+            index_name=self.index_name, columns=["doc", "title", "section", "text"],
+            query_text=query, num_results=k)
+        cols = [c.name for c in resp.manifest.columns]
         out = []
-        for row in resp.get("result", {}).get("data_array", []):
+        for row in (resp.result.data_array if resp.result else None) or []:
             r = dict(zip(cols, row))
             out.append({"doc": r["doc"], "title": r["title"], "section": r["section"],
                         "text": r["text"].split("\n", 2)[-1], "score": round(float(r.get("score", 0)), 4)})

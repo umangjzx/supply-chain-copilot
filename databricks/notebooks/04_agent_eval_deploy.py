@@ -11,7 +11,7 @@
 
 # COMMAND ----------
 
-# MAGIC %pip install -q -U "mlflow>=3.1" databricks-agents databricks-sdk databricks-vectorsearch openai
+# MAGIC %pip install -q -U "mlflow>=3.1" databricks-agents databricks-sdk databricks-vectorsearch openai httpx
 # MAGIC %restart_python
 
 # COMMAND ----------
@@ -78,7 +78,13 @@ print(f"pass rate {summary['pass_rate']:.0%}")
 
 # COMMAND ----------
 
-assert cfg["warehouse_id"], "Set the warehouse_id widget (SQL Warehouses > your warehouse > Connection details)"
+import json  # noqa: E402
+
+eval_digest = json.dumps({k: summary[k] for k in ["cases", "passed", "pass_rate", "avg_seconds", "model"]}
+                         | {"failed": [r["id"] for r in summary["results"] if not r["passed"]]})
+if not cfg["warehouse_id"]:
+    # No SQL warehouse given: stop after evaluation (set the warehouse_id widget to deploy).
+    dbutils.notebook.exit(eval_digest)
 
 from mlflow.models.resources import (  # noqa: E402
     DatabricksServingEndpoint, DatabricksSQLWarehouse, DatabricksTable, DatabricksVectorSearchIndex)
@@ -105,7 +111,7 @@ with mlflow.start_run(run_name="log-agent"):
         model_config=model_config,
         resources=resources,
         input_example={"input": [{"role": "user", "content": "Which supplier is least reliable?"}]},
-        pip_requirements=["mlflow>=3.1", "openai>=1.50", "pandas>=2.2", "numpy>=1.26", "duckdb>=1.1",
+        pip_requirements=["mlflow>=3.1", "openai>=1.50", "httpx>=0.27","pandas>=2.2", "numpy>=1.26", "duckdb>=1.1",
                           "databricks-sdk>=0.40", "databricks-vectorsearch>=0.40"],
     )
 
@@ -124,3 +130,5 @@ from databricks import agents  # noqa: E402
 deployment = agents.deploy(uc_model, registered.version, tags={"project": "supply-chain-copilot"})
 print("Endpoint:", deployment.endpoint_name)
 print("Review app:", deployment.review_app_url)
+dbutils.notebook.exit(json.dumps(json.loads(eval_digest) | {"endpoint": deployment.endpoint_name,
+                                                            "review_app": deployment.review_app_url}))
