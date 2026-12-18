@@ -15,6 +15,13 @@ try:  # python-dotenv is optional inside Databricks
 except ImportError:  # pragma: no cover
     pass
 
+try:  # Trust the OS certificate store (fixes antivirus/corporate HTTPS inspection). Verification stays on.
+    import truststore
+
+    truststore.inject_into_ssl()
+except ImportError:  # pragma: no cover
+    pass
+
 
 def _env(name: str, default: str = "") -> str:
     value = os.getenv(name)
